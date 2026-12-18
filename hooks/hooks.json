@@ -1,0 +1,6 @@
+{
+  "description": "Replaces the engine's skill listing with one line about jev-skill, saves the session's roster for that command, and optionally suggests skills on every prompt.",
+  "modules": [
+    "./jev-skill-suggestion.ts"
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "name": "jev-skill-suggestion",
+  "version": "0.2.0",
+  "description": "Keeps the skill listing out of the context window. The model asks `jev-skill \"<task>\"` instead, and a small decision model (Gemini Decision 2, Cloudflare Clef or Jev, whichever answers first in order) ranks every installed skill and returns the top three with a fit score each.",
+  "author": {
+    "name": "nubaz"
+  },
+  "license": "MIT",
+  "keywords": [
+    "mod",
+    "function-hooks",
+    "productivity",
+    "skills",
+    "context"
+  ],
+  "userConfig": {
+    "order": {
+      "type": "string",
+      "title": "Backend order",
+      "description": "Comma-separated: which decision models to try, first to last. Empty means gemini,clef,jev",
+      "default": ""
+    },
+    "geminiModel": {
+      "type": "string",
+      "title": "Gemini model",
+      "description": "Empty uses gemini-decision-2",
+      "default": ""
+    },
+    "clefModel": {
+      "type": "string",
+      "title": "Clef model",
+      "description": "Cloudflare Workers AI model; empty uses clef, clef-flash is the smaller one",
+      "default": ""
+    },
+    "jevModel": {
+      "type": "string",
+      "title": "Jev model",
+      "description": "OpenRouter model; empty uses ~typesafe/jev-latest",
+      "default": ""
+    },
+    "hideListing": {
+      "type": "boolean",
+      "title": "Hide the skill listing",
+      "description": "Replace the engine's skill listing with one line about jev-skill; off keeps the listing",
+      "default": true
+    },
+    "alwaysListed": {
+      "type": "string",
+      "title": "Always listed",
+      "description": "Comma-separated skills that stay in the listing. A bare name matches any plugin prefix",
+      "default": ""
+    },
+    "neverSuggested": {
+      "type": "string",
+      "title": "Never suggested",
+      "description": "Comma-separated skill names the decision model is never offered; they stay reachable by typing /name",
+      "default": ""
+    },
+    "autoSuggest": {
+      "type": "boolean",
+      "title": "Suggest on every prompt",
+      "description": "Also rank skills against each user prompt and attach the candidates; off leaves the choice to the model calling jev-skill",
+      "default": false
+    },
+    "shortlist": {
+      "type": "number",
+      "title": "Shortlist size",
+      "description": "How many candidates the second request re-reads and returns on a prompt",
+      "default": 3
+    },
+    "gateThreshold": {
+      "type": "number",
+      "title": "Needs-a-skill threshold",
+      "description": "autoSuggest only: mean of the three questions about the request under which nothing is suggested",
+      "default": 0.3
+    },
+    "fitsThreshold": {
+      "type": "number",
+      "title": "Fits threshold",
+      "description": "autoSuggest only: best fit under which the block says none fits well",
+      "default": 0.3
+    },
+    "excerptChars": {
+      "type": "number",
+      "title": "SKILL.md excerpt",
+      "description": "How many characters of each shortlisted skill's body the second request reads",
+      "default": 700
+    },
+    "timeoutMs": {
+      "type": "number",
+      "title": "Latency budget (ms)",
+      "description": "autoSuggest only: how long to wait for one request",
+      "default": 1500
+    },
+    "logDecisions": {
+      "type": "boolean",
+      "title": "Log decisions",
+      "description": "Write each selection to the session log",
+      "default": true
+    }
+  },
+  "homepage": "https://github.com/nubaz/skill-oracle",
+  "repository": "https://github.com/nubaz/skill-oracle"
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Symlink this into a folder on PATH. Needs Node 22.18 or newer.
+exec node --no-warnings "$(dirname "$(readlink -f "$0")")/jev-skill.ts" "$@"
