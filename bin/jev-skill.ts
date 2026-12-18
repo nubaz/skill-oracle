@@ -77,7 +77,7 @@ function stats(days: number): void {
   for (const entries of sessions.values()) {
     for (const [i, entry] of entries.entries()) {
       if (entry.kind === 'command') asks += 1
-      if ((entry.kind !== 'command' && entry.kind !== 'nudge') || (entry.top?.[0]?.fit ?? 0) < STRONG_FIT) continue
+      if ((entry.kind !== 'command' && entry.kind !== 'nudge') || (entry.top?.[0]?.fit ?? 0) < STRONG_FIT || (entry.kind === 'nudge' && !entry.shown)) continue
       const names = new Set(entry.top?.map((o) => shortName(o.name)))
       const row = rows[entry.kind]
       const named = (e: LogEntry, kind: string) => e.kind === kind && names.has(shortName(e.skill ?? ''))

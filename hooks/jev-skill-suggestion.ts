@@ -27,7 +27,7 @@
  * Needs CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 and Claude Code >= 2.1.278.
  */
 import type { EngineInterface as Engine, Register } from 'claude-code'
-import { LISTING_LINE, SECRET, STRONG_FIT, WRITES, canonical, catalog, commandLike, displayIds, nudgeBlock, parseListing, parseNames, recentContext, topBlock, trimListing } from './policy.ts'
+import { LISTING_LINE, SECRET, STRONG_FIT, WRITES, canonical, catalog, commandLike, displayIds, nudgeBlock, parseListing, parseNames, recentContext, shortName, topBlock, trimListing } from './policy.ts'
 import type { PolicyConfig, Skill } from './policy.ts'
 import { backends, choose, logLine, sessionFile } from './select.ts'
 import type { Fs, Post, SessionState } from './select.ts'
@@ -152,9 +152,11 @@ async function pointOut($: Engine, run: Run): Promise<string | null> {
     timeoutMs: NUDGE_TIMEOUT_MS,
     ignoreGate: false,
   })
-  const strong = (chosen.top[0]?.fit ?? 0) >= STRONG_FIT
   // Read again: the model may have asked while this was out.
   const now = (await readState(fs, file)) ?? state
+  // The best fit already loaded means the work has its skill: nothing to say.
+  const has = now.loaded?.includes(shortName(chosen.top[0]?.name ?? '')) ?? false
+  const strong = (chosen.top[0]?.fit ?? 0) >= STRONG_FIT && !has
   const offered = strong ? [...new Set([...(now.offered ?? []), ...chosen.top.map((o) => o.name)])] : now.offered
   await fs.write(file, JSON.stringify({ ...now, offered, touched: state.prompt }))
   await logLine(fs, home, await $.clock.now(), {
@@ -164,7 +166,7 @@ async function pointOut($: Engine, run: Run): Promise<string | null> {
     by: chosen.by,
     skipped: chosen.skipped,
     top: chosen.top.map((o) => ({ name: o.name, fit: o.fit })),
-    reason: chosen.reason,
+    reason: has ? 'already loaded' : chosen.reason,
     ms: Math.round(chosen.ms),
   })
   return strong ? nudgeBlock(chosen.top) : null
@@ -248,6 +250,7 @@ export const register: Register = (on, options) => {
         cwd,
         offered: old?.offered ?? [],
         touched: old?.touched,
+        loaded: old?.loaded,
         ...(await rosterOf($, run, old)),
       }
       await fs.write(file, JSON.stringify(state))
@@ -318,7 +321,7 @@ export const register: Register = (on, options) => {
       const file = sessionFile(home, session)
       const state = await readState(fs, file)
       const offered = state?.offered ?? []
-      if (state) await fs.write(file, JSON.stringify({ ...state, touched: state.prompt }))
+      if (state) await fs.write(file, JSON.stringify({ ...state, touched: state.prompt, loaded: [...new Set([...(state.loaded ?? []), shortName(e.skill)])] }))
       const how = offered.includes(e.skill) ? 'offered' : offered.length > 0 ? 'not offered' : 'nothing offered'
       await logLine(fs, home, await $.clock.now(), { kind: 'load', session, skill: e.skill, how })
     } catch {

@@ -26,7 +26,7 @@ Claude Code puts a line per installed skill into every session. With 114 skills 
 3. The command sends two requests. The first ranks every skill by its description. The second re-reads the top three together with the opening of each `SKILL.md`, and scores each one separately: does this skill do the specific thing asked?
 4. The agent gets three candidates with those scores, and loads one or none.
 
-5. If the agent starts changing files without having looked up a skill, the hook asks the oracle itself. When a candidate scores 0.6 or more, the three go to the agent along with the result of that first edit. It happens once, and again only after ten prompts with no skill looked up.
+5. If the agent starts changing files without having looked up a skill, the hook asks the oracle itself. When a candidate scores 0.6 or more, the three go to the agent along with the result of that first edit. It happens once, and again only after ten prompts with no skill looked up. A skill that is already loaded is not pointed out again, and nothing here ever blocks an edit.
 
 A candidate with 0.6 or more that the agent doesn't want gets a reason on the record: `jev-skill --skip <name> "<reason>"`. `jev-skill --stats 30` then shows how many strong suggestions were loaded, turned down or left without an answer, with the latest reasons.
 

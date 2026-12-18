@@ -294,6 +294,8 @@ export interface SessionState {
   full?: boolean
   /** The prompt at which a skill was last asked for, loaded or pointed out. */
   touched?: number
+  /** Every skill loaded in this session, by its name without the plugin prefix. */
+  loaded?: string[]
   /** Every skill offered in this session, so a load can be told from the model's own pick. */
   offered?: string[]
   roster: { name: string; description: string; plugin?: string }[]
