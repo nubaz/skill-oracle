@@ -84,27 +84,49 @@ export function parseListing(text: string): Skill[] {
 }
 
 /**
- * The skills the decision model is offered: every command the person can run
- * that the model may also call, less the built-ins (`/help`, `/clear`) and the
- * names configured out. When the engine's listing has been seen, only skills
- * it listed are offered: the listing is the engine's word on which skills the
- * model is allowed to invoke.
+ * The skills the decision model is offered. Once the engine's listing has been
+ * seen (name to description), exactly what it listed, Claude Code's own skills
+ * included: the listing is the engine's word on what the Skill tool will load.
+ * Before that, every command that is not a built-in (`/help`, `/clear`).
  */
 export function catalog(
   commands: readonly { name: string; description: string; source: string }[],
-  listed: ReadonlySet<string>,
+  listed: ReadonlyMap<string, string>,
   excluded: ReadonlySet<string>,
 ): Skill[] {
-  const seen = new Set<string>()
-  const skills: Skill[] = []
-  for (const command of commands) {
-    if (command.source === 'builtin') continue
-    if (listed.size > 0 && !listed.has(command.name)) continue
-    if (excluded.has(command.name) || seen.has(command.name)) continue
-    seen.add(command.name)
-    skills.push({ name: command.name, description: command.description.trim() })
+  const skills = new Map<string, Skill>()
+  const add = (name: string, description: string) => {
+    const known = skills.get(name)?.description ?? ''
+    if (!isExcluded(name, excluded)) skills.set(name, { name, description: description.trim().length > known.length ? description.trim() : known })
   }
-  return skills
+  for (const [name, description] of listed) add(name, description)
+  for (const command of commands) {
+    if (listed.size > 0 ? listed.has(command.name) : command.source !== 'builtin') add(command.name, command.description)
+  }
+  return withoutCopies([...skills.values()])
+}
+
+/** Whether a name is configured out: by itself, or by its prefix as `plugin:*`. */
+const isExcluded = (name: string, excluded: ReadonlySet<string>) =>
+  excluded.has(name) || (name.includes(':') && excluded.has(`${name.slice(0, name.indexOf(':'))}:*`))
+
+/**
+ * One of each skill that two plugins ship under the same short name and the
+ * same opening of the description: the copy from the plugin with more skills here, whose
+ * other skills refer to it. Two copies would take two of the three places.
+ */
+export function withoutCopies(skills: readonly Skill[]): Skill[] {
+  const prefix = (name: string) => name.slice(0, name.lastIndexOf(':') + 1)
+  const keyOf = (skill: Skill) => `${shortName(skill.name)}\n${skill.description.slice(0, 40)}`
+  const family = new Map<string, number>()
+  for (const { name } of skills) family.set(prefix(name), (family.get(prefix(name)) ?? 0) + 1)
+  const best = new Map<string, Skill>()
+  for (const skill of skills) {
+    const key = keyOf(skill)
+    const other = best.get(key)
+    if (!other || (family.get(prefix(skill.name)) ?? 0) > (family.get(prefix(other.name)) ?? 0)) best.set(key, skill)
+  }
+  return skills.filter((skill) => best.get(keyOf(skill)) === skill)
 }
 
 /** `plugin:skill` without its prefix, which changes when a skill moves between plugins. */
@@ -515,6 +537,26 @@ export function topBlock(top: readonly Offered[], fitsThreshold: number): string
     'Skills that may fit this request (fit 0–1, higher is better). Load the one that fits with the Skill tool before you start; ignore them all if none does. If none fits or the task changes direction later, run `jev-skill "<the task in a few words>"` with Bash for fresh candidates.',
     ...(weak ? ['None of these fits well; load one only if it plainly matches.'] : []),
     ...offeredLines(top),
+    '</skill_relevance>',
+  ].join('\n')
+}
+
+/** The fit from which a candidate is worth loading or turning down on the record. */
+export const STRONG_FIT = 0.6
+
+/** How a strong candidate is turned down, so the log can tell a bad fit from a forgotten one. */
+export const SKIP_HINT = `If you pass on a candidate with fit ${STRONG_FIT} or more, record why: jev-skill --skip <name> "<reason>"`
+
+/** Shell commands that write files, for telling when work on them has begun. */
+export const WRITES = /<<|(^|[^0-9&>])>>?\s*[^\s&>|]|\bsed\s+(-\S+\s+)*-i|\btee\s|\bgit\s+(commit|apply|am)\b/
+
+/** What the model reads when it starts changing files without having asked for a skill. */
+export function nudgeBlock(top: readonly Offered[]): string {
+  return [
+    '<skill_relevance>',
+    'You are changing files and no skill has been looked up for this work, so the oracle was asked for you:',
+    ...offeredLines(top),
+    `Load the one that fits with the Skill tool before you go on. ${SKIP_HINT}.`,
     '</skill_relevance>',
   ].join('\n')
 }

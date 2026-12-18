@@ -1,4 +1,4 @@
-// node tests/select.test.ts: the backend chain, wire shapes, listing and context, offline.
+// node tests/select.check.ts: the backend chain, wire shapes, listing and context, offline.
 import assert from 'node:assert/strict'
 import { askChain, backends, nextUtcMidnight } from '../hooks/select.ts'
 import type { Fs, Post } from '../hooks/select.ts'

@@ -82,7 +82,7 @@ export async function backends(
 ): Promise<Backend[]> {
   const file = `${home}/${STATE}/keys.env`
   const env = (await fs.exists(file)) ? parseEnv(await fs.read(file)) : {}
-  const found: Record<string, Backend[]> = { gemini: [], clef: [], jev: [] }
+  const found = { gemini: [] as Backend[], clef: [] as Backend[], jev: [] as Backend[] }
   const keys = (env.GEMINI_API_KEYS || env.GEMINI_API_KEY || '').split(',').map((k) => k.trim()).filter(Boolean)
   for (let i = 0; i < keys.length; i++) {
     found.gemini.push({
@@ -112,7 +112,7 @@ export async function backends(
       model: options.jevModel || DEFAULT_MODELS.jev,
     })
   }
-  return [...parseNames(options.order || DEFAULT_ORDER)].flatMap((label) => found[label] ?? [])
+  return [...parseNames(options.order || DEFAULT_ORDER)].flatMap((label) => found[label as keyof typeof found] ?? [])
 }
 
 /** The next 00:00 UTC after `now`, when Workers AI's free allocation resets. */
@@ -290,6 +290,10 @@ export interface SessionState {
   calls: number
   recent: string
   cwd: string
+  /** The roster came from the engine's own listing, so it is complete. */
+  full?: boolean
+  /** The prompt at which a skill was last asked for, loaded or pointed out. */
+  touched?: number
   /** Every skill offered in this session, so a load can be told from the model's own pick. */
   offered?: string[]
   roster: { name: string; description: string; plugin?: string }[]

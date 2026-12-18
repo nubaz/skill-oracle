@@ -26,5 +26,6 @@ Follow "Install in Claude Code" in [README.md](README.md). Merge the settings bl
 - `hooks/select.ts`: the model chain, the two requests and the log. The hook and the command share it.
 - `hooks/jev-skill-suggestion.ts`: the Claude Code hooks.
 - `bin/jev-skill.ts`: the command.
-- Run `node tests/select.test.ts` after a change. It makes no network calls.
+- Run `node tests/select.check.ts` and `claude plugin test .` after a change. Neither makes network calls.
+- Claude Code reads the hooks module statically: a function that takes `$` has to be declared at the top level of its file. `claude plugin validate .` reports it when one is not.
 - To add a model, add its wire shape to `policy.ts` if it needs a new one, and a block to `backends()` in `select.ts`.

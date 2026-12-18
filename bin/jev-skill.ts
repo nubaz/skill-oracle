@@ -5,12 +5,15 @@
  * allows MAX_CALLS per user prompt. Anywhere else, point it at folders of
  * skills: `jev-skill --skills ~/my-skills "<task>"` (repeatable), or set
  * JEV_SKILL_DIRS=dir1:dir2. Then each candidate comes with its file path.
+ *
+ * `jev-skill --skip <name> "<reason>"` records why a strong candidate was
+ * turned down; `jev-skill --stats [days]` says how the suggestions are used.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import { SECRET, frontmatterField, modelInvocable, offeredLines } from '../hooks/policy.ts'
-import { backends, choose, logLine, sessionFile } from '../hooks/select.ts'
+import { SECRET, SKIP_HINT, STRONG_FIT, frontmatterField, modelInvocable, offeredLines, shortName } from '../hooks/policy.ts'
+import { STATE, backends, choose, logLine, sessionFile } from '../hooks/select.ts'
 import type { Fs, Post, SessionState } from '../hooks/select.ts'
 
 const MAX_CALLS = 10
@@ -54,8 +57,63 @@ function scan(dirs: string[]): Entry[] {
   return [...found.values()]
 }
 
+type LogEntry = { ts: string; kind: string; session: string; top?: { name: string; fit: number | null }[]; skill?: string; reason?: string; shown?: boolean }
+
+/** What became of each strong suggestion: loaded, turned down with a reason, or neither. */
+function stats(days: number): void {
+  const dir = `${home}/${STATE}/log`
+  const since = new Date(Date.now() - days * 86_400_000).toISOString()
+  const sessions = new Map<string, LogEntry[]>()
+  for (const file of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    if (file < since.slice(0, 10)) continue
+    for (const line of readFileSync(join(dir, file), 'utf8').split('\n').filter(Boolean)) {
+      const entry = JSON.parse(line) as LogEntry
+      if (entry.ts >= since && entry.session) sessions.set(entry.session, [...(sessions.get(entry.session) ?? []), entry])
+    }
+  }
+  const rows = { command: [0, 0, 0, 0], nudge: [0, 0, 0, 0] }
+  const passed: string[] = []
+  let asks = 0
+  for (const entries of sessions.values()) {
+    for (const [i, entry] of entries.entries()) {
+      if (entry.kind === 'command') asks += 1
+      if ((entry.kind !== 'command' && entry.kind !== 'nudge') || (entry.top?.[0]?.fit ?? 0) < STRONG_FIT) continue
+      const names = new Set(entry.top?.map((o) => shortName(o.name)))
+      const row = rows[entry.kind]
+      const named = (e: LogEntry, kind: string) => e.kind === kind && names.has(shortName(e.skill ?? ''))
+      const skip = entries.slice(i).find((e) => named(e, 'skip'))
+      row[0]! += 1
+      if (entries.some((e) => named(e, 'load'))) row[1]! += 1
+      else if (skip) {
+        row[2]! += 1
+        passed.push(`  ${skip.ts.slice(0, 10)} ${skip.skill}: ${skip.reason}`)
+      } else row[3]! += 1
+    }
+  }
+  console.log(`Last ${days} days: ${sessions.size} sessions in the log, ${asks} questions to the oracle.`)
+  for (const [kind, label] of [['command', 'asked'], ['nudge', 'pointed out']] as const) {
+    const [all, loaded, skipped, silent] = rows[kind]
+    console.log(`Strong suggestions, ${label}: ${all}. Loaded ${loaded}, turned down with a reason ${skipped}, no answer ${silent}.`)
+  }
+  if (passed.length > 0) console.log(['Reasons:', ...passed.slice(-20)].join('\n'))
+}
+
 async function main(): Promise<number> {
   const args = process.argv.slice(2)
+  if (args[0] === '--stats') {
+    stats(Number(args[1]) || 30)
+    return 0
+  }
+  if (args[0] === '--skip') {
+    const [, skill, ...reason] = args
+    if (!skill || reason.length === 0) {
+      console.log('Usage: jev-skill --skip <name> "<reason>"')
+      return 2
+    }
+    await logLine(fs, home, Date.now(), { kind: 'skip', session: process.env.CLAUDE_CODE_SESSION_ID ?? '', skill, reason: reason.join(' ') })
+    console.log('Noted.')
+    return 0
+  }
   const dirs = (process.env.JEV_SKILL_DIRS ?? '').split(':').filter(Boolean)
   const words: string[] = []
   while (args.length > 0) {
@@ -65,7 +123,7 @@ async function main(): Promise<number> {
   }
   const query = words.join(' ').trim()
   if (!query || query.startsWith('-')) {
-    console.log('Usage: jev-skill [--skills <folder>]... "<the task in a few words>"')
+    console.log('Usage: jev-skill [--skills <folder>]... "<the task in a few words>" | --skip <name> "<reason>" | --stats [days]')
     return 2
   }
   if (SECRET.test(query)) {
@@ -86,6 +144,7 @@ async function main(): Promise<number> {
       return 1
     }
     state.calls += 1
+    state.touched = state.prompt
     writeFileSync(file, JSON.stringify(state))
   } else {
     console.log('No skill roster: the mod writes one on the first prompt of a Claude Code session. Elsewhere, pass --skills <folder>.')
@@ -150,6 +209,7 @@ async function main(): Promise<number> {
   }
   if (best < 0.3) console.log('None fits well; go on without a skill unless one plainly matches.')
   else console.log(dirs.length ? 'Read the SKILL.md of the one that fits, then follow it.' : 'Load the one that fits with the Skill tool (skill: "<name>").')
+  if (best >= STRONG_FIT && dirs.length === 0) console.log(`${SKIP_HINT}.`)
   return 0
 }
 

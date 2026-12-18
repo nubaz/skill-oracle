@@ -26,6 +26,10 @@ Claude Code puts a line per installed skill into every session. With 114 skills 
 3. The command sends two requests. The first ranks every skill by its description. The second re-reads the top three together with the opening of each `SKILL.md`, and scores each one separately: does this skill do the specific thing asked?
 4. The agent gets three candidates with those scores, and loads one or none.
 
+5. If the agent starts changing files without having looked up a skill, the hook asks the oracle itself. When a candidate scores 0.6 or more, the three go to the agent along with the result of that first edit. It happens once, and again only after ten prompts with no skill looked up.
+
+A candidate with 0.6 or more that the agent doesn't want gets a reason on the record: `jev-skill --skip <name> "<reason>"`. `jev-skill --stats 30` then shows how many strong suggestions were loaded, turned down or left without an answer, with the latest reasons.
+
 Every call and every skill load goes to `~/.claude/jev-skill/log/<date>.jsonl`, so you can check whether the suggestions get used.
 
 ### Models
@@ -97,7 +101,8 @@ Set them in `pluginConfigs`, as above.
 | `geminiModel`, `clefModel`, `jevModel` | `gemini-decision-2`, `clef`, `~typesafe/jev-latest` | Model ids |
 | `hideListing` | `true` | Replace the skill listing with the one line |
 | `alwaysListed` | empty | Skills that stay listed. `humanizer` also matches `any-plugin:humanizer` |
-| `neverSuggested` | empty | Skills the oracle never offers |
+| `neverSuggested` | empty | Skills the oracle never offers; `plugin:*` covers a whole plugin |
+| `nudge` | `true` | Ask the oracle at the first file change when no skill was looked up |
 | `autoSuggest` | `false` | Also rank skills on every prompt and attach the candidates |
 | `excerptChars` | `700` | How much of each `SKILL.md` the second request reads |
 
@@ -114,14 +119,15 @@ Text that looks like a key or password is dropped before sending, by a pattern t
 Between 2026-10-20 and 2026-12-18, in 146 Claude Code sessions:
 
 - When the oracle's best candidate scored 0.6 or more, the agent loaded one of the three, or already had it loaded, in 39 of 60 cases.
-- In 72 sessions the agent neither asked the oracle nor loaded any skill. Some of those sessions had no use for one, and the log can't tell which. We think this is the bigger gap: ranking is already decent, asking is not a habit yet.
-- The first request sees only names and descriptions, so a vague description can keep a good skill out of the top three. The same skill installed through two plugins takes two of the three places.
+- In 72 sessions the agent neither asked the oracle nor loaded any skill. Some of those sessions had no use for one, and the log can't tell which. We think this is the bigger gap: ranking is already decent, asking is not a habit yet. The question at the first file change is our answer to it, added on 2026-12-18, so there are no numbers on it yet.
+- The first request sees only names and descriptions, so a vague description can keep a good skill out of the top three. The same skill installed through two plugins took two of the three places, so copies are now folded into one.
 - When a skill moves to another plugin, its prefix changes, and a list of full names stops matching without any error. Two of our five `alwaysListed` skills dropped out that way, so bare names work there now.
 
 ## Tests
 
 ```sh
-node tests/select.test.ts
+node tests/select.check.ts   # models, parsing, context
+claude plugin test .         # the hooks, against a stubbed engine
 ```
 
 ## Credits

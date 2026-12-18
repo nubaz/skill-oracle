@@ -1,6 +1,6 @@
 {
   "name": "jev-skill-suggestion",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Keeps the skill listing out of the context window. The model asks `jev-skill \"<task>\"` instead, and a small decision model (Gemini Decision 2, Cloudflare Clef or Jev, whichever answers first in order) ranks every installed skill and returns the top three with a fit score each.",
   "author": {
     "name": "nubaz"
@@ -53,8 +53,14 @@
     "neverSuggested": {
       "type": "string",
       "title": "Never suggested",
-      "description": "Comma-separated skill names the decision model is never offered; they stay reachable by typing /name",
+      "description": "Comma-separated skill names the decision model is never offered, or plugin:* for all of a plugin; they stay reachable by typing /name",
       "default": ""
+    },
+    "nudge": {
+      "type": "boolean",
+      "title": "Point out a skill at the first file change",
+      "description": "When the model starts changing files without having looked up a skill, ask for it and attach the candidates if one fits well",
+      "default": true
     },
     "autoSuggest": {
       "type": "boolean",
