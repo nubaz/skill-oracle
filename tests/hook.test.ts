@@ -73,7 +73,7 @@ test('a strong match goes with the message, once per skill', async ($, on) => {
 })
 
 test('a weak match, a brief with its own method and a notice stay quiet', async ($, on) => {
-  const w = world(on, 0.5)
+  const w = world(on, 0.2)
   expect(((await submit($)) as any).context).toBe(undefined)
   await list($)
   const before = prompt(w)
@@ -82,6 +82,35 @@ test('a weak match, a brief with its own method and a notice stay quiet', async 
   await submit($, 'x '.repeat(2500))
   expect(prompt(w)).toBe(before)
   expect(w.state().roster.length).toBe(4)
+})
+
+test('a near match asks the model to search, once for the same skills', async ($, on) => {
+  const w = world(on, 0.5)
+  await list($)
+  const first = ((await submit($)) as any).context?.[0]
+  expect(first).toContain('superpowers:debugging (fit 0.50)')
+  expect(first).toContain('jev-skill "<')
+  expect(first.includes('Plan work')).toBe(false)
+  expect(((await submit($)) as any).context).toBe(undefined)
+  // It can still be suggested once it fits well.
+  w.fit(0.9)
+  expect(((await submit($)) as any).context?.[0]).toContain('rarely wrong')
+})
+
+test('a kept listing replayed with a request to search is still read', { options: { hideListing: false } }, async ($, on) => {
+  const w = world(on, 0.5)
+  await submit($)
+  const { text } = await list($)
+  expect(text).toContain('jev-skill "<')
+  await list($, text)
+  expect(w.state().roster.map((s: any) => s.description)).toContain('hidden')
+})
+
+test('a notice between the first message and the listing leaves the match waiting', async ($, on) => {
+  const w = world(on, 0.9)
+  await submit($)
+  await $.prompt.submit({ text: 'a background task has finished', wait: false, origin: { kind: 'task-notification' } } as never)
+  expect((await list($)).text).toContain('fit 0.90')
 })
 
 test('a loaded skill is not suggested', async ($, on) => {

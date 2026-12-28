@@ -301,6 +301,8 @@ export interface SessionState {
   full?: boolean
   /** Every skill loaded in this session, by its name without the plugin prefix. */
   loaded?: string[]
+  /** Every skill named in a reminder to search. */
+  hinted?: string[]
   /** Every skill offered in this session, so a load can be told from the model's own pick. */
   offered?: string[]
   roster: { name: string; description: string; plugin?: string }[]

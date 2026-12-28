@@ -23,10 +23,10 @@ Claude Code puts a line per installed skill into every session. With 144 skills 
 1. A hook replaces the skill listing with your index (`~/.claude/jev-skill/index.md`) and one line about `jev-skill`. Only skills this session has are shown, under the names the Skill tool takes. The text stays the same during a session, so the prompt cache holds. Subagents get the same text.
 2. On each message the hook saves the session's skills and the recent context to `~/.claude/jev-skill/sessions/<id>.json`, and ranks the skills against the message. The context is the work carried over, the first task, the last messages, the ends of the last replies, and the message itself.
 3. Ranking takes two requests. The first ranks every skill by its description. The second re-reads the top three together with the opening of each `SKILL.md`, and scores each one separately: does this skill do the specific thing asked?
-4. A skill that scores 0.7 or more goes to the agent with the message, once per skill and session. Below that nothing is said. A message that opens with a heading or runs over 4,000 characters is a brief with its own method, so it is left alone. After three seconds the message goes through without a suggestion.
-5. When the agent needs something that neither the index nor a suggestion covers, it runs `jev-skill "<what it needs to know or do>"`.
+4. A skill that scores 0.7 or more goes to the agent with the message, once per skill and session. When the best score is between 0.3 and 0.7, the agent gets the near skills and is asked to run `jev-skill` in its own words, once for the same skills. Below 0.3 nothing is said. A message that opens with a heading or runs over 4,000 characters is a brief with its own method, so it is left alone. After three seconds the message goes through without a suggestion.
+5. The line under the index asks the agent to search when it starts a piece of work and when the work changes kind. It runs `jev-skill "<what it needs to know or do>"`.
 
-Every call, suggestion and skill load goes to `~/.claude/jev-skill/log/<date>.jsonl`. `jev-skill --stats 30` shows how many strong answers were followed by a load.
+Every call, suggestion and skill load goes to `~/.claude/jev-skill/log/<date>.jsonl`. `jev-skill --stats 30` shows how many strong answers were followed by a load, and how many requests to search were followed by a search.
 
 ### Models
 
@@ -119,14 +119,14 @@ On 2026-12-28 we took 114 real messages from our own sessions. A separate Claude
 |---|---|---|---|---|
 | Fit 0.7, with the exclusions above | 19 | 13 | 5 | 1 |
 
-None of the 69 messages that needed no skill got a wrong suggestion. The exclusions were chosen on the first 64 messages and checked on the other 50. The rule is quiet, though: it finds about a third of the messages where a skill would help. The index is there for the rest. Our own index of 20 names covered 17 of the 21 such messages in the second set.
+None of the 69 messages that needed no skill got a wrong suggestion. The exclusions were chosen on the first 64 messages and checked on the other 50. The rule is quiet, though: it finds about a third of the messages where a skill would help. The index and the request to search are there for the rest. On the same messages the request would appear in 31, and 17 of those needed a skill the suggestion had missed (26 were missed in all). Our own index of 20 names covered 17 of the 21 such messages in the second set.
 
 Earlier versions left two lessons, from a week of logs (279 sessions):
 
 - Asking the oracle at the first file change came too late. Of 113 such hints, 9 were followed by a load, and 75 had gone to automatic reviews that already had their own instructions.
 - Asking the agent to record why it passed on a skill cost one more turn over the whole context each time, and it told us little.
 
-We also gave the same four tasks that need a skill to the old and the new version, one live session each. Both loaded the right skill every time. The old version asked the oracle first in all four, and the new one loaded the skill without asking. That is too few runs to claim a saving in tokens, and we have not measured whether loading a skill makes the finished work better.
+We also gave the same four tasks that need a skill to the old and the new version, one live session each. Both loaded the right skill every time. The old version asked the oracle first in all four, and the new one loaded the skill without asking. Version 0.5.0 added the request to search and a firmer standing line. On six vaguer tasks the agent searched in five, against two with 0.4.0. These are too few runs to claim a saving in tokens, and we have not measured whether loading a skill makes the finished work better.
 
 ## Tests
 

@@ -555,6 +555,24 @@ export function topBlock(top: readonly Offered[]): string | null {
 }
 
 /**
+ * The block for a message that is near some skills and clearly at none: the ranking saw
+ * only the message, so the model, which knows the work, is asked to search in its own words.
+ * Null when every near skill was named before.
+ */
+export function searchBlock(top: readonly Offered[], known: readonly string[]): string | null {
+  const seen = new Set(known.map(shortName))
+  const near = top.filter((o) => (o.fit ?? 0) >= WEAK_FIT && !seen.has(shortName(o.name)))
+  if (near.length === 0) return null
+  return [
+    '<skill_relevance>',
+    'This message is near these skills, and a small model that saw only the message could not settle on one:',
+    ...offeredLines(near),
+    'You know the work better. In the same step as your first lookups, run `jev-skill "<the tool, service or result you need>"` with Bash and load what fits. A question or remark you can answer directly needs no search.',
+    '</skill_relevance>',
+  ].join('\n')
+}
+
+/**
  * A prompt that is a whole brief (it opens with a heading, or runs long) fixes
  * its own method, and a notice from the harness is no task: neither gets a suggestion.
  */
@@ -565,7 +583,7 @@ export const ownBrief = (prompt: string) => /^(#{1,6}\s|<|\/\S|\[bb (system|auto
  * the prompt cache holds.
  */
 export const LISTING_LINE =
-  'More skills are installed than you see here. To search them, run `jev-skill "<what you need to know or do>"` with Bash, together with your other first lookups, when the work needs facts, access or a method that neither this message nor the project gives you.'
+  'Many more skills and tools are installed than you see here, and only a search shows them. When you start a piece of work, and when it moves to another kind of work (finding out, building, checking, writing for people), run `jev-skill "<what you need to know or do>"` with Bash in the same step as your first lookups, and load what fits.'
 
 const INDEX_HEAD =
   'Skills hold facts, access and working methods you would not otherwise have here. When one below covers the work in hand, load it with the Skill tool before that part of the work. Questions, remarks and ordinary engineering usually need none.'

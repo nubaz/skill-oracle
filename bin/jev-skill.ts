@@ -63,7 +63,7 @@ function scan(dirs: string[]): Entry[] {
   return [...found.values()]
 }
 
-type LogEntry = { ts: string; kind: string; session: string; top?: { name: string; fit: number | null }[]; skill?: string; shown?: string[] }
+type LogEntry = { ts: string; kind: string; session: string; top?: { name: string; fit: number | null }[]; skill?: string; shown?: string[]; search?: boolean }
 
 /** How many strong suggestions were followed by a load of one of them. */
 function stats(days: number): void {
@@ -78,11 +78,17 @@ function stats(days: number): void {
     }
   }
   const rows = { command: [0, 0], prompt: [0, 0] }
+  const reminded = [0, 0]
   let asks = 0
   for (const entries of sessions.values()) {
     for (const [i, entry] of entries.entries()) {
       if (entry.kind === 'command') asks += 1
       if (entry.kind !== 'command' && entry.kind !== 'prompt') continue
+      if (entry.search) {
+        reminded[0]! += 1
+        const until = entries.findIndex((e, j) => j > i && e.kind === 'prompt')
+        if (entries.slice(i + 1, until < 0 ? undefined : until).some((e) => e.kind === 'command' || e.kind === 'load')) reminded[1]! += 1
+      }
       const names = new Set((entry.kind === 'prompt' ? (entry.shown ?? []) : (entry.top ?? []).filter((o) => (o.fit ?? 0) >= STRONG_FIT).map((o) => o.name)).map(shortName))
       if (names.size === 0) continue
       rows[entry.kind][0]! += 1
@@ -92,6 +98,7 @@ function stats(days: number): void {
   console.log(`Last ${days} days: ${sessions.size} sessions in the log, ${asks} questions to the oracle.`)
   console.log(`Strong answers to a question: ${rows.command[0]}, loaded afterwards ${rows.command[1]}.`)
   console.log(`Suggested with a message: ${rows.prompt[0]}, loaded afterwards ${rows.prompt[1]}.`)
+  console.log(`Reminded to search: ${reminded[0]}, searched or loaded before the next message ${reminded[1]}.`)
 }
 
 async function main(): Promise<number> {

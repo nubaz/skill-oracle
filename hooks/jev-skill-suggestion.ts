@@ -22,7 +22,7 @@
  * Needs CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1 and Claude Code >= 2.1.278.
  */
 import type { EngineInterface as Engine, Register } from 'claude-code'
-import { LISTING_LINE, SECRET, canonical, catalog, commandLike, displayIds, handoffNote, indexListing, isOurs, noteTitle, ownBrief, ownWords, parseListing, parseNames, recentContext, shortName, topBlock, trimListing, worthSaying } from './policy.ts'
+import { LISTING_LINE, SECRET, WEAK_FIT, canonical, catalog, commandLike, displayIds, handoffNote, indexListing, isOurs, noteTitle, ownBrief, ownWords, parseListing, parseNames, recentContext, shortName, searchBlock, topBlock, trimListing, worthSaying } from './policy.ts'
 import type { PolicyConfig, Skill } from './policy.ts'
 import { STATE, backends, choose, logLine, sessionFile } from './select.ts'
 import type { Fs, Post, SessionState } from './select.ts'
@@ -168,7 +168,10 @@ async function suggest($: Engine, run: Run, words: string): Promise<string | nul
   }
   const said = worthSaying(chosen.top, [...(state.loaded ?? []), ...(state.offered ?? [])], run.policy.fitsThreshold)
   const names = said.map((o) => o.name)
+  const strong = (chosen.top[0]?.fit ?? 0) >= run.policy.fitsThreshold
+  const search = strong ? null : searchBlock(chosen.top, [...(state.loaded ?? []), ...(state.offered ?? []), ...(state.hinted ?? [])])
   if (names.length > 0) await fs.write(file, JSON.stringify({ ...state, offered: [...(state.offered ?? []), ...names] }))
+  else if (search) await fs.write(file, JSON.stringify({ ...state, hinted: [...new Set([...(state.hinted ?? []), ...chosen.top.filter((o) => (o.fit ?? 0) >= WEAK_FIT).map((o) => o.name)])] }))
   if (run.log) {
     const top = chosen.top.map((o) => `${o.name} ${o.fit?.toFixed(2) ?? 'n/d'}`).join(', ')
     const fallback = chosen.skipped.length > 0 ? ` · skipped ${chosen.skipped.join('; ')}` : ''
@@ -182,10 +185,11 @@ async function suggest($: Engine, run: Run, words: string): Promise<string | nul
     gate: chosen.wide?.gate ?? null,
     top: chosen.top.map((o) => ({ name: o.name, fit: o.fit })),
     shown: names,
+    search: search !== null,
     reason: chosen.reason,
     ms: Math.round(chosen.ms),
   }).catch(() => {})
-  return topBlock(said)
+  return topBlock(said) ?? search
 }
 
 /** The person's own index of skills, kept to those this session has. */
@@ -227,26 +231,27 @@ export const register: Register = (on, options) => {
 
   on('prompt.attachment', { type: 'skill_listing' }, async ($, e, next) => {
     // A resumed session replays what this hook answered with: no listing, and already short.
-    if (isOurs(e.text)) return next(e)
-    const skills = parseListing(e.text.replace(/<skill_relevance>[\s\S]*?<\/skill_relevance>/g, ''))
+    const listing = e.text.replace(/<skill_relevance>[\s\S]*?<\/skill_relevance>/g, '')
+    if (isOurs(listing)) return next(e)
+    const waiting = e.agentId ? null : run.waiting
+    if (waiting) run.waiting = null
+    const skills = parseListing(listing)
     for (const skill of skills) run.listed.set(skill.name, skill.description)
     // The first listing comes after the first prompt, whose roster was a guess.
     if (!e.agentId) await completeRoster($, run).catch(() => {})
-    const waiting = e.agentId ? null : run.waiting
-    if (waiting) run.waiting = null
-    const block = waiting && waiting.session === (await $.session.id()) ? await suggest($, run, waiting.words).catch(() => null) : null
+    const block = waiting && waiting.session === (await $.session.id().catch(() => null)) ? await suggest($, run, waiting.words).catch(() => null) : null
     if (!hideListing) return next(block ? { ...e, text: `${e.text}\n\n${block}` } : e)
     // Answered without `next`: the engine's listing never reaches the model, nor a subagent.
-    const kept = (await indexOf($, skills).catch(() => null)) ?? trimListing(e.text, alwaysListed)
+    const kept = (await indexOf($, skills).catch(() => null)) ?? trimListing(listing, alwaysListed)
     return { text: [kept, LISTING_LINE, block].filter(Boolean).join('\n\n') }
   })
 
   on('prompt.submit', async ($, e, next) => {
+    if (e.origin && NOT_A_TASK.has(e.origin.kind)) return next(e)
     run.waiting = null
     const prompt = e.text.trim()
     // Not a task, a typed `/name`, a one-word reply, or a prompt with a secret.
     if (!prompt || /^\/\S/.test(prompt) || prompt.length < 15 || SECRET.test(e.text)) return next(e)
-    if (e.origin && NOT_A_TASK.has(e.origin.kind)) return next(e)
 
     try {
       const home = (await $.env.get('HOME')) ?? ''
@@ -263,6 +268,7 @@ export const register: Register = (on, options) => {
         cwd,
         offered: old?.offered ?? [],
         loaded: old?.loaded,
+        hinted: old?.hinted,
         ...(await rosterOf($, run, old)),
       }
       await fs.write(file, JSON.stringify(state))
