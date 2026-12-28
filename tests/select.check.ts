@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { askChain, backends, nextUtcMidnight } from '../hooks/select.ts'
 import type { Fs, Post } from '../hooks/select.ts'
-import { SECRET, frontmatterField, recentContext, requestBody, rerankQuestions, topOf, trimListing, wideQuestions } from '../hooks/policy.ts'
+import { SECRET, frontmatterField, handoffNote, noteTitle, ownWords, recentContext, requestBody, rerankQuestions, topOf, trimListing, wideQuestions, catalog, indexListing, ownBrief, worthSaying } from '../hooks/policy.ts'
 
 const files = new Map<string, string>()
 const fs: Fs = {
@@ -93,6 +93,28 @@ assert.match(ctx, /Looked at it/)
 for (const s of ['AIza' + 'x'.repeat(35), 'ghp_' + 'a'.repeat(36), 'password: hunter22']) assert.match(s, SECRET)
 assert.doesNotMatch('write a GitHub token rotation guide', SECRET)
 
+// The command also gets the message being answered; the nudge already sends it as the query.
+const talk = [
+  { role: 'user' as const, text: 'First task' },
+  { role: 'assistant' as const, text: 'Reply one' },
+  { role: 'user' as const, text: 'Second message' },
+  { role: 'assistant' as const, text: 'Reply two' },
+  { role: 'user' as const, text: 'Now this' },
+]
+const full = recentContext(talk, 'Now this', { withCurrent: true, carried: 'Old work' })
+for (const part of ['Old work', 'First task', 'Reply one', 'Second message', 'Reply two', 'answered now: Now this']) assert.ok(full.includes(part), part)
+assert.doesNotMatch(recentContext(talk, 'Now this'), /Now this/)
+assert.doesNotMatch(recentContext([], 'password: hunter22', { withCurrent: true }), /hunter/)
+
+// A handoff message: the person's words and the note's title, not the wrapping.
+const handoff = 'Прочитай /home/u/.claude/handoffs/warm-1.md: это передача.\n\nМоё сообщение:\n> почини форму'
+assert.equal(handoffNote(handoff), 'warm-1.md')
+assert.equal(handoffNote('/x/.claude/handoffs/../../etc/passwd.md'), null)
+assert.equal(noteTitle('<!-- s -->\n\n# Handoff: lead form\n\n## 1. Goal'), 'lead form')
+assert.equal(ownWords(handoff), '> почини форму')
+assert.equal(ownWords('<system-reminder>x</system-reminder>\nдело'), 'дело')
+assert.equal(ownWords('<task-notification>x</task-notification>'), '')
+
 // Top three ordered by fits.
 const top = topOf(
   { ranked: [], gate: 1, gateValues: {} },
@@ -106,9 +128,28 @@ const listing = 'Available skills:\n- pack:humanizer: prose\n- graphify: graph'
 assert.equal(trimListing(listing, new Set(['humanizer'])), 'Available skills:\n\n- pack:humanizer: prose')
 assert.equal(trimListing(listing, new Set(['pack:humanizer'])), 'Available skills:\n\n- pack:humanizer: prose')
 assert.equal(trimListing(listing, new Set()), null)
+assert.equal(trimListing('S:\n- p:mem: a\n- mem: b\n- q:x: c\n- r:x: d', new Set(['mem', 'x'])), 'S:\n\n- mem: b\n- q:x: c')
 
 // Frontmatter: quoted, folded and missing fields.
 assert.equal(frontmatterField('---\nname: "x"\ndescription: >\n  one\n  two\nother: y\n---\n', 'description'), 'one two')
 assert.equal(frontmatterField('---\nname: "x"\n---\n', 'name'), 'x')
 assert.equal(frontmatterField('no frontmatter', 'name'), null)
+
+// Configured out: a bare name under any prefix, a whole plugin.
+const out = catalog([], new Map([['mem', 'a'], ['pack:mem', 'b'], ['pack:other', 'c'], ['sp:x', 'd']]), new Set(['mem', 'sp:*']))
+assert.deepEqual(out.map((s) => s.name), ['pack:other'])
+
+// With a message: strong, not known yet, two at most.
+const said = [0.9, 0.8, 0.7, 0.5].map((fit, i) => ({ name: `p:${'abcd'[i]}`, description: '', fit }))
+assert.deepEqual(worthSaying(said, ['a'], 0.6).map((o) => o.name), ['p:b', 'p:c'])
+assert.deepEqual(worthSaying(said, [], 0.6).map((o) => o.name), ['p:a', 'p:b'])
+assert.deepEqual(worthSaying(said, ['a', 'b', 'c'], 0.6), [])
+
+// The person's index: headings and notes ignored, a bare line takes the skill's own description.
+const index = indexListing('# Mine\n\n- mem: my words\n\n## Rest\nnote\n- x:\n- gone: y', [{ name: 'p:mem', description: 'long' }, { name: 'x', description: 'own' }]) as string
+assert.deepEqual(index.split('\n').slice(2), ['- p:mem: my words', '- x: own'])
+assert.equal(indexListing('nothing here', []), null)
+
+// A whole brief or a notice, against an issue number and plain words.
+assert.deepEqual(['# Review: x', '[bb system] done', '/compact now', '#123 падает', 'почини форму'].map(ownBrief), [true, true, true, false, false])
 console.log('ok')

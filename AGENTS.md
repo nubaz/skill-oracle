@@ -4,7 +4,7 @@ You are installing skill-oracle: the command `jev-skill "<task>"`, which returns
 
 ## Claude Code
 
-Follow "Install in Claude Code" in [README.md](README.md). Merge the settings block into the existing `~/.claude/settings.json` and keep everything already there. The user puts the keys into `~/.claude/jev-skill/keys.env` themselves.
+Follow "Install in Claude Code" in [README.md](README.md). Ask the user which 10 to 25 skills belong in `~/.claude/jev-skill/index.md`, or propose them from the skills they load most. Merge the settings block into the existing `~/.claude/settings.json` and keep everything already there. The user puts the keys into `~/.claude/jev-skill/keys.env` themselves.
 
 ## Any other agent
 
@@ -15,7 +15,7 @@ Follow "Install in Claude Code" in [README.md](README.md). Merge the settings bl
 5. Take the full skill listing out of your system prompt, and put this in its place:
 
    ```
-   Skills sit behind the oracle `jev-skill "<task in a few words>"` (shell, top 3 with fit). Once the task is understood, and at each new phase, ask the oracle, read the SKILL.md of the one that fits, and follow it.
+   Skills are searched with `jev-skill "<what you need to know or do>"` (shell, top 3 with fit). When the work needs facts, access or a method you lack, ask it, read the SKILL.md of the one that fits, and follow it.
    ```
 
 6. Check it: run `jev-skill` on a task that one of the skills covers. That skill should come back with a fit above 0.6.

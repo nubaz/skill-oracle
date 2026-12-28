@@ -106,9 +106,9 @@ export function catalog(
   return withoutCopies([...skills.values()])
 }
 
-/** Whether a name is configured out: by itself, or by its prefix as `plugin:*`. */
+/** Whether a name is configured out: by itself, under any plugin prefix, or by its prefix as `plugin:*`. */
 const isExcluded = (name: string, excluded: ReadonlySet<string>) =>
-  excluded.has(name) || (name.includes(':') && excluded.has(`${name.slice(0, name.indexOf(':'))}:*`))
+  excluded.has(name) || excluded.has(shortName(name)) || (name.includes(':') && excluded.has(`${name.slice(0, name.indexOf(':'))}:*`))
 
 /**
  * One of each skill that two plugins ship under the same short name and the
@@ -138,7 +138,9 @@ export const shortName = (name: string) => name.slice(name.lastIndexOf(':') + 1)
  */
 export function trimListing(text: string, keep: ReadonlySet<string>): string | null {
   if (keep.size === 0) return null
-  const kept = parseListing(text).filter((skill) => keep.has(skill.name) || keep.has(shortName(skill.name)))
+  const wanted = parseListing(text).filter((skill) => keep.has(skill.name) || keep.has(shortName(skill.name)))
+  // Two plugins may carry the same skill: the one without a prefix, else the first, stands for both.
+  const kept = wanted.filter((skill) => skill === (wanted.find((s) => s.name === shortName(skill.name)) ?? wanted.find((s) => shortName(s.name) === shortName(skill.name))))
   if (kept.length === 0) return null
   const header = text.split('\n').find((line) => line.trim() && !line.startsWith('- ')) ?? ''
   return [header.trim(), '', ...kept.map(line)].join('\n')
@@ -523,74 +525,117 @@ function oneLine(text: string, max = 160): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat
 }
 
-/** The candidates as the model reads them, in the prompt block and from `jev-skill`. */
+/** The candidates as the model reads them, from `jev-skill` and in the block on a prompt. */
 export function offeredLines(top: readonly Offered[]): string[] {
-  return top.map((o) => `- ${o.name} (fit ${reported(o.fit)}): ${oneLine(o.description) || 'no description'}`)
+  return top.map((o) => `- ${o.name} (fit ${reported(o.fit)}): ${oneLine(o.description, 240) || 'no description'}`)
 }
 
-/** The block attached to a prompt: up to three candidates with their fit. */
-export function topBlock(top: readonly Offered[], fitsThreshold: number): string | null {
-  if (top.length === 0) return null
-  const weak = (top[0]?.fit ?? 0) < fitsThreshold
-  return [
-    '<skill_relevance>',
-    'Skills that may fit this request (fit 0–1, higher is better). Load the one that fits with the Skill tool before you start; ignore them all if none does. If none fits or the task changes direction later, run `jev-skill "<the task in a few words>"` with Bash for fresh candidates.',
-    ...(weak ? ['None of these fits well; load one only if it plainly matches.'] : []),
-    ...offeredLines(top),
-    '</skill_relevance>',
-  ].join('\n')
-}
-
-/** The fit from which a candidate is worth loading or turning down on the record. */
+/** The fit from which a candidate is worth the model's attention unasked. */
 export const STRONG_FIT = 0.6
 
-/** How a strong candidate is turned down, so the log can tell a bad fit from a forgotten one. */
-export const SKIP_HINT = `If you pass on a candidate with fit ${STRONG_FIT} or more, record why: jev-skill --skip <name> "<reason>"`
+/** Under this a candidate is not shown beside a better one. */
+export const WEAK_FIT = 0.3
 
-/** Shell commands that write files, for telling when work on them has begun. */
-export const WRITES = /<<|(^|[^0-9&>])>>?\s*[^\s&>|]|\bsed\s+(-\S+\s+)*-i|\btee\s|\bgit\s+(commit|apply|am)\b/
+/** What of a selection goes to the model with a prompt: strong candidates it has not been shown or loaded yet, two at most. */
+export function worthSaying(top: readonly Offered[], known: readonly string[], threshold: number): Offered[] {
+  const seen = new Set(known.map(shortName))
+  return top.filter((o) => (o.fit ?? 0) >= threshold && !seen.has(shortName(o.name))).slice(0, 2)
+}
 
-/** What the model reads when it starts changing files without having asked for a skill. */
-export function nudgeBlock(top: readonly Offered[]): string {
+/** The block attached to a prompt. */
+export function topBlock(top: readonly Offered[]): string | null {
+  if (top.length === 0) return null
   return [
     '<skill_relevance>',
-    'You are changing files and no skill has been looked up for this work, so the oracle was asked for you:',
+    'A small model matched this message with your skills:',
     ...offeredLines(top),
-    `Load the one that fits with the Skill tool before you go on. ${SKIP_HINT}.`,
+    'A match this strong is rarely wrong, and a skill holds local practice and facts that its name does not show. Load it with the Skill tool before you start that part of the work, unless the message turns out to be about something else.',
     '</skill_relevance>',
   ].join('\n')
 }
 
 /**
- * What the model reads in place of the skill listing: one line, the same on
- * every request so the prompt cache holds.
+ * A prompt that is a whole brief (it opens with a heading, or runs long) fixes
+ * its own method, and a notice from the harness is no task: neither gets a suggestion.
  */
-export const LISTING_LINE =
-  'More skills live behind the oracle. Once you understand the task, and at each new phase, run `jev-skill "<the task in a few words>"` with Bash (top 3 with fit scores) and load the fitting skill with the Skill tool.'
+export const ownBrief = (prompt: string) => /^(#{1,6}\s|<|\/\S|\[bb (system|automation))/.test(prompt) || prompt.length > 4000
 
 /**
- * What the decision model reads beside the request: where the session began
- * and where it is now. Each piece is cut short, and one that looks like it
- * holds a secret is left out whole.
+ * What the model reads in place of the skill listing. Fixed for a session, so
+ * the prompt cache holds.
+ */
+export const LISTING_LINE =
+  'More skills are installed than you see here. To search them, run `jev-skill "<what you need to know or do>"` with Bash, together with your other first lookups, when the work needs facts, access or a method that neither this message nor the project gives you.'
+
+const INDEX_HEAD =
+  'Skills hold facts, access and working methods you would not otherwise have here. When one below covers the work in hand, load it with the Skill tool before that part of the work. Questions, remarks and ordinary engineering usually need none.'
+
+/** Whether a listing is one this mod wrote, in this version or an earlier one: a resumed session replays it. */
+export const isOurs = (text: string) => text.includes('`jev-skill "<')
+
+/**
+ * The index: `- name: a few words` lines from the person's index file, for the
+ * skills this session has, under the name the Skill tool takes. Null when none is left.
+ */
+export function indexListing(index: string, skills: readonly Skill[]): string | null {
+  const lines: string[] = []
+  for (const raw of index.split('\n')) {
+    // Headings, notes and blank lines are the person's own.
+    const entry = /^- (\S+?)(?::(?:\s+(.*))?)?$/.exec(raw.trimEnd())
+    if (!entry) continue
+    const wanted = { name: entry[1] as string, description: entry[2]?.trim() ?? '' }
+    const same = skills.filter((s) => s.name === wanted.name || shortName(s.name) === wanted.name)
+    const skill = same.find((s) => s.name === wanted.name) ?? same[0]
+    if (skill) lines.push(line({ name: skill.name, description: wanted.description || oneLine(skill.description) }))
+  }
+  return lines.length > 0 ? [INDEX_HEAD, '', ...lines].join('\n') : null
+}
+
+/** The note a handoff message points at, or null. Only a file name is taken, never a path to follow. */
+export const handoffNote = (text: string) => /\/\.claude\/handoffs\/([\w.-]+\.md)/.exec(text)?.[1] ?? null
+
+/** What a handoff note says the work is: its `# ` title, without the word Handoff. */
+export const noteTitle = (markdown: string) => /^# (?:Handoff:\s*)?(.+)$/m.exec(markdown)?.[1]?.trim() ?? ''
+
+/** A user message without what the harness wrapped around the person's words. */
+export function ownWords(text: string): string {
+  const bare = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ' ').trim()
+  if (/^This session is being continued from a previous conversation/.test(bare)) {
+    return /Primary Request and Intent:?([\s\S]*)/.exec(bare)?.[1]?.trim() ?? ''
+  }
+  if (/^(Прочитай|Read) \S*\/\.claude\/handoffs\//.test(bare)) {
+    return /(?:Моё сообщение|My message):\s*([\s\S]*)/.exec(bare)?.[1]?.trim() ?? ''
+  }
+  return bare.startsWith('<') ? '' : bare
+}
+
+/**
+ * What the decision model reads beside the query: the work carried over from
+ * an earlier session, the first task, the last three user messages, the ends
+ * of the last two replies, and (for the command, whose query is the agent's
+ * own wording) the message being answered. Pieces with a secret are dropped.
  */
 export function recentContext(
   messages: readonly { role: 'user' | 'assistant'; text: string }[],
   current: string,
+  extra: { carried?: string; withCurrent?: boolean } = {},
 ): string {
-  const said = (text: string) => text.trim() && !text.trim().startsWith('<')
-  const users = messages.filter((m) => m.role === 'user' && said(m.text) && m.text.trim() !== current.trim())
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant' && said(m.text))
+  const users = messages.filter((m) => m.role === 'user' && ownWords(m.text) && m.text.trim() !== current.trim())
+  const replies = messages.filter((m) => m.role === 'assistant' && ownWords(m.text)).slice(-2)
   const pieces: string[] = []
   const add = (label: string, text: string | undefined, max: number, tail = false) => {
     if (!text || SECRET.test(text)) return
-    const flat = text.replace(/\s+/g, ' ').trim()
+    const flat = ownWords(text).replace(/\s+/g, ' ').trim()
+    if (!flat) return
     const cut = flat.length <= max ? flat : tail ? `…${flat.slice(-max)}` : `${flat.slice(0, max)}…`
     pieces.push(`${label}: ${cut}`)
   }
-  const first = users[0]
-  add('Task the session started with', first?.text, 600)
-  for (const m of users.slice(1).slice(-2)) add('Earlier user message', m.text, 400)
-  add("Assistant's last reply (end)", lastAssistant?.text, 600, true)
+  add('Work carried over from an earlier session', extra.carried, 400)
+  add('Task the session started with', users[0]?.text, 600)
+  for (const m of users.slice(1).slice(-3)) add('Earlier user message', m.text, 400)
+  if (replies.length > 1) add("Assistant's reply before the last (end)", replies[0]?.text, 300, true)
+  add("Assistant's last reply (end)", replies.at(-1)?.text, 600, true)
+  if (extra.withCurrent) add('User message being answered now', current, 1500)
   return pieces.join('\n')
 }
 

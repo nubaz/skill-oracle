@@ -1,7 +1,7 @@
 {
   "name": "jev-skill-suggestion",
-  "version": "0.3.0",
-  "description": "Keeps the skill listing out of the context window. The model asks `jev-skill \"<task>\"` instead, and a small decision model (Gemini Decision 2, Cloudflare Clef or Jev, whichever answers first in order) ranks every installed skill and returns the top three with a fit score each.",
+  "version": "0.4.0",
+  "description": "Keeps the skill listing out of the context window. The model sees a short index of your choice, gets a strong match attached to a message, and searches the rest with `jev-skill \"<task>\"`. A small decision model (Gemini Decision 2, Cloudflare Clef or Jev, whichever answers first in order) does the ranking.",
   "author": {
     "name": "nubaz"
   },
@@ -47,26 +47,20 @@
     "alwaysListed": {
       "type": "string",
       "title": "Always listed",
-      "description": "Comma-separated skills that stay in the listing. A bare name matches any plugin prefix",
+      "description": "Comma-separated skills that stay in the listing. A bare name matches any plugin prefix. Used when there is no ~/.claude/jev-skill/index.md",
       "default": ""
     },
     "neverSuggested": {
       "type": "string",
       "title": "Never suggested",
-      "description": "Comma-separated skill names the decision model is never offered, or plugin:* for all of a plugin; they stay reachable by typing /name",
+      "description": "Comma-separated skills the decision model is never offered: a bare name matches any plugin prefix, plugin:* covers a whole plugin; they stay reachable by typing /name",
       "default": ""
-    },
-    "nudge": {
-      "type": "boolean",
-      "title": "Point out a skill at the first file change",
-      "description": "When the model starts changing files without having looked up a skill, ask for it and attach the candidates if one fits well",
-      "default": true
     },
     "autoSuggest": {
       "type": "boolean",
-      "title": "Suggest on every prompt",
-      "description": "Also rank skills against each user prompt and attach the candidates; off leaves the choice to the model calling jev-skill",
-      "default": false
+      "title": "Suggest with a message",
+      "description": "Rank the skills against each message and attach a strong match, once per skill",
+      "default": true
     },
     "shortlist": {
       "type": "number",
@@ -77,14 +71,14 @@
     "gateThreshold": {
       "type": "number",
       "title": "Needs-a-skill threshold",
-      "description": "autoSuggest only: mean of the three questions about the request under which nothing is suggested",
-      "default": 0.3
+      "description": "autoSuggest only: mean of three questions about whether the message needs a skill at all, under which nothing is suggested. 0 is off: it filtered nothing the fit did not",
+      "default": 0
     },
     "fitsThreshold": {
       "type": "number",
       "title": "Fits threshold",
-      "description": "autoSuggest only: best fit under which the block says none fits well",
-      "default": 0.3
+      "description": "autoSuggest only: the fit from which a skill is suggested",
+      "default": 0.7
     },
     "excerptChars": {
       "type": "number",

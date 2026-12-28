@@ -1,14 +1,13 @@
 # skill-oracle
 
-A skill router for coding agents. The agent stops carrying the full list of skills in its context. When it needs one, it runs a command:
+A skill router for coding agents. The agent stops carrying the full list of skills in its context. It gets a short index of the skills you pick, a suggestion when a message clearly matches a skill, and a command that searches the rest:
 
 ```
 $ jev-skill "polish the typography of a landing page"
-Top skills for "polish the typography of a landing page" (fit 0–1; call 1/10):
+Closest skills (fit 0–1; call 1/10):
 - impeccable (fit 0.98): Use when the user wants to design, redesign, shape, critique…
 - artifact-pages (fit 0.38): Design pass for any published page meant to be viewed or shared…
-- docs (fit 0.02): Editable docs people share and comment on…
-Load the one that fits with the Skill tool (skill: "<name>").
+Load one with the Skill tool if it gives this work facts, access or a method you lack; otherwise carry on.
 ```
 
 A small decision model ranks the skills. Decision models return probabilities and write no text, so an answer takes a second or two and costs little or nothing.
@@ -17,20 +16,17 @@ It works as a Claude Code mod, and as a plain command for any other agent that k
 
 ## Why
 
-Claude Code puts a line per installed skill into every session. With 114 skills installed, their names and descriptions come to about 48,000 characters. Hiding the list saves the context, but then the agent doesn't know what it has. The oracle gives that back on request, after the agent has understood the task, which is when the choice is easiest to make.
+Claude Code puts a line per installed skill into every session. With 144 skills installed, their names and descriptions come to about 44,000 characters. Hiding the list saves the context, but then the agent doesn't know what it has. The index and the suggestions give that back in about 2,300 characters.
 
 ## How it works
 
-1. A hook replaces the skill listing with one fixed line that tells the agent to run `jev-skill "<the task in a few words>"`. The line never changes, so the prompt cache holds. A few skills can stay listed (`alwaysListed`).
-2. On each user prompt the hook saves the session's roster of skills and a short recent context to `~/.claude/jev-skill/sessions/<id>.json`.
-3. The command sends two requests. The first ranks every skill by its description. The second re-reads the top three together with the opening of each `SKILL.md`, and scores each one separately: does this skill do the specific thing asked?
-4. The agent gets three candidates with those scores, and loads one or none.
+1. A hook replaces the skill listing with your index (`~/.claude/jev-skill/index.md`) and one line about `jev-skill`. Only skills this session has are shown, under the names the Skill tool takes. The text stays the same during a session, so the prompt cache holds. Subagents get the same text.
+2. On each message the hook saves the session's skills and the recent context to `~/.claude/jev-skill/sessions/<id>.json`, and ranks the skills against the message. The context is the work carried over, the first task, the last messages, the ends of the last replies, and the message itself.
+3. Ranking takes two requests. The first ranks every skill by its description. The second re-reads the top three together with the opening of each `SKILL.md`, and scores each one separately: does this skill do the specific thing asked?
+4. A skill that scores 0.7 or more goes to the agent with the message, once per skill and session. Below that nothing is said. A message that opens with a heading or runs over 4,000 characters is a brief with its own method, so it is left alone. After three seconds the message goes through without a suggestion.
+5. When the agent needs something that neither the index nor a suggestion covers, it runs `jev-skill "<what it needs to know or do>"`.
 
-5. If the agent starts changing files without having looked up a skill, the hook asks the oracle itself. When a candidate scores 0.6 or more, the three go to the agent along with the result of that first edit. It happens once, and again only after ten prompts with no skill looked up. A skill that is already loaded is not pointed out again, and nothing here ever blocks an edit.
-
-A candidate with 0.6 or more that the agent doesn't want gets a reason on the record: `jev-skill --skip <name> "<reason>"`. `jev-skill --stats 30` then shows how many strong suggestions were loaded, turned down or left without an answer, with the latest reasons.
-
-Every call and every skill load goes to `~/.claude/jev-skill/log/<date>.jsonl`, so you can check whether the suggestions get used.
+Every call, suggestion and skill load goes to `~/.claude/jev-skill/log/<date>.jsonl`. `jev-skill --stats 30` shows how many strong answers were followed by a load.
 
 ### Models
 
@@ -54,9 +50,10 @@ mkdir -p ~/.claude/jev-skill ~/.local/bin
 cp ~/.claude/skills/jev-skill-suggestion/keys.env.example ~/.claude/jev-skill/keys.env
 chmod 600 ~/.claude/jev-skill/keys.env
 ln -s ~/.claude/skills/jev-skill-suggestion/bin/jev-skill ~/.local/bin/jev-skill
+cp ~/.claude/skills/jev-skill-suggestion/index.example.md ~/.claude/jev-skill/index.md
 ```
 
-Put at least one key into `~/.claude/jev-skill/keys.env`, and make sure `~/.local/bin` is on your `PATH`. Then merge this into `~/.claude/settings.json`:
+Put at least one key into `~/.claude/jev-skill/keys.env`, and make sure `~/.local/bin` is on your `PATH`. List your own skills in `index.md`. Then merge this into `~/.claude/settings.json`:
 
 ```json
 {
@@ -65,7 +62,7 @@ Put at least one key into `~/.claude/jev-skill/keys.env`, and make sure `~/.loca
   "enabledPlugins": { "jev-skill-suggestion@skills-dir": true },
   "pluginConfigs": {
     "jev-skill-suggestion@skills-dir": {
-      "options": { "alwaysListed": "", "neverSuggested": "" }
+      "options": { "neverSuggested": "" }
     }
   }
 }
@@ -76,7 +73,7 @@ Keep the folder name `jev-skill-suggestion`: the settings refer to the mod by it
 Add one line to `~/.claude/CLAUDE.md`, so the agent's standing instructions name the oracle too:
 
 ```
-Skills sit behind the oracle `jev-skill "<task in a few words>"` (Bash, top 3 with fit). Once the task is understood, and at each new phase, ask the oracle and load the fitting skill.
+The session shows a short index of skills; `jev-skill "<what you need to know or do>"` (Bash) searches the rest. Load the one that gives this work facts, access or a method you lack, before that part of the work.
 ```
 
 Start a new session, send a prompt, and ask the agent to run `jev-skill` on something one of your skills does.
@@ -100,28 +97,36 @@ Set them in `pluginConfigs`, as above.
 | `order` | `gemini,clef,jev` | Which models to try, first to last |
 | `geminiModel`, `clefModel`, `jevModel` | `gemini-decision-2`, `clef`, `~typesafe/jev-latest` | Model ids |
 | `hideListing` | `true` | Replace the skill listing with the one line |
-| `alwaysListed` | empty | Skills that stay listed. `humanizer` also matches `any-plugin:humanizer` |
-| `neverSuggested` | empty | Skills the oracle never offers; `plugin:*` covers a whole plugin |
-| `nudge` | `true` | Ask the oracle at the first file change when no skill was looked up |
-| `autoSuggest` | `false` | Also rank skills on every prompt and attach the candidates |
+| `alwaysListed` | empty | Without an `index.md`: skills that stay in the listing with their full descriptions |
+| `neverSuggested` | empty | Skills that are never ranked. `humanizer` also matches `any-plugin:humanizer`; `plugin:*` covers a whole plugin |
+| `autoSuggest` | `true` | Rank the skills against each message and attach a strong match |
+| `fitsThreshold` | `0.7` | The fit from which a skill is suggested |
 | `excerptChars` | `700` | How much of each `SKILL.md` the second request reads |
 
-`autoSuggest` was on at first. We turned it off because the first prompt of a session often doesn't yet say what the work is, and the suggestions missed.
+Put two kinds of skills into `neverSuggested`: those already in your index that match almost any task (a memory skill, for example), and general method skills such as "plan first" or "debug systematically". In our test they took the first place in most of the wrong suggestions.
 
 ## What leaves your machine
 
-The model receives the task text, your skills' names and descriptions, and the opening of three `SKILL.md` files. Inside Claude Code it also gets a short recent context: the first task of the session, the last two messages and the end of the last reply.
+The model receives the task text, your skills' names and descriptions, and the opening of three `SKILL.md` files. With `autoSuggest` on, that happens for every message of 15 characters or more, except briefs, and the task text is the message itself. Inside Claude Code the model also gets a short recent context: the first task of the session, up to three earlier messages and the ends of the last two replies.
 
 Text that looks like a key or password is dropped before sending, by a pattern that will not catch everything. Google may use free-tier AI Studio content to improve its products. If that matters for your work, use a paid key or set `order` to `clef,jev`.
 
-## What we learned from two months of use
+## What we measured
 
-Between 2026-10-20 and 2026-12-18, in 146 Claude Code sessions:
+On 2026-12-28 we took 114 real messages from our own sessions. A separate Claude Opus 5.6 session, which did not see the oracle's answers, marked which skills would have helped with each: 45 messages needed one and 69 did not.
 
-- When the oracle's best candidate scored 0.6 or more, the agent loaded one of the three, or already had it loaded, in 39 of 60 cases.
-- In 72 sessions the agent neither asked the oracle nor loaded any skill. Some of those sessions had no use for one, and the log can't tell which. We think this is the bigger gap: ranking is already decent, asking is not a habit yet. The question at the first file change is our answer to it, added on 2026-12-18, so there are no numbers on it yet.
-- The first request sees only names and descriptions, so a vague description can keep a good skill out of the top three. The same skill installed through two plugins took two of the three places, so copies are now folded into one.
-- When a skill moves to another plugin, its prefix changes, and a list of full names stops matching without any error. Two of our five `alwaysListed` skills dropped out that way, so bare names work there now.
+| | Suggested | Helpful | Acceptable | Wrong |
+|---|---|---|---|---|
+| Fit 0.7, with the exclusions above | 19 | 13 | 5 | 1 |
+
+None of the 69 messages that needed no skill got a wrong suggestion. The exclusions were chosen on the first 64 messages and checked on the other 50. The rule is quiet, though: it finds about a third of the messages where a skill would help. The index is there for the rest. Our own index of 20 names covered 17 of the 21 such messages in the second set.
+
+Earlier versions left two lessons, from a week of logs (279 sessions):
+
+- Asking the oracle at the first file change came too late. Of 113 such hints, 9 were followed by a load, and 75 had gone to automatic reviews that already had their own instructions.
+- Asking the agent to record why it passed on a skill cost one more turn over the whole context each time, and it told us little.
+
+We also gave the same four tasks that need a skill to the old and the new version, one live session each. Both loaded the right skill every time. The old version asked the oracle first in all four, and the new one loaded the skill without asking. That is too few runs to claim a saving in tokens, and we have not measured whether loading a skill makes the finished work better.
 
 ## Tests
 

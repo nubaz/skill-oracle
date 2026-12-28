@@ -1,3 +1,4 @@
 #!/bin/sh
 # Symlink this into a folder on PATH. Needs Node 22.18 or newer.
-exec node --no-warnings "$(dirname "$(readlink -f "$0")")/jev-skill.ts" "$@"
+# In a sandbox the only way out is its proxy, which Node ignores unless told; without a proxy this changes nothing.
+NODE_USE_ENV_PROXY=1 exec node --no-warnings "$(dirname "$(readlink -f "$0")")/jev-skill.ts" "$@"

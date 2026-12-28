@@ -5,7 +5,8 @@ import type { On } from 'claude-code'
 const LISTING = 'Available skills:\n- superpowers:debugging: Use for bugs\n- superpowers:plans: Plan work\n- plans:plans: Plan work\n- claude-api: Claude API reference\n- pack:secret: hidden'
 const SESSION = '/h/.claude/jev-skill/sessions/s1.json'
 
-function world(on: On, fit: number) {
+function world(on: On, fitAtStart: number) {
+  let fit = fitAtStart
   const files = new Map<string, string>([['/h/.claude/jev-skill/keys.env', 'OPENROUTER_API_KEY=k\n']])
   const asked: string[] = []
   const logs: string[] = []
@@ -37,13 +38,13 @@ function world(on: On, fit: number) {
     return { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ answers }) } as never }
   })
   on('tool.call', () => ({ result: 'done' }) as never)
-  on('prompt.submit', ($, e) => ({ text: e.text }) as never)
+  on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }) as never)
+  on('ui.status', () => ({ value: undefined }))
   on('prompt.attachment', ($, e) => ({ text: e.text }) as never)
-  return { files, asked, logs, state: () => JSON.parse(files.get(SESSION) ?? 'null'), next: () => void turns++ }
+  return { files, asked, logs, state: () => JSON.parse(files.get(SESSION) ?? 'null'), next: () => void turns++, fit: (to: number) => void (fit = to) }
 }
 
 const submit = ($: any, text = 'fix the crash in the importer') => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
-const edit = ($: any, extra = {}) => $.tool.call({ tool: 'Edit', file_path: '/w/a', old_string: 'a', new_string: 'b', ...extra })
 const list = ($: any, text = LISTING) => $.prompt.attachment({ type: 'skill_listing', text })
 
 test('the roster follows the engine listing, built-ins in, copies and mod commands out', { options: { neverSuggested: 'pack:*' } }, async ($, on) => {
@@ -59,42 +60,93 @@ test('the roster follows the engine listing, built-ins in, copies and mod comman
   expect(w.state().roster.length).toBe(3)
 })
 
-test('the first file change points out a strong skill, once', async ($, on) => {
+const prompt = (w: any) => w.asked.length
+
+test('a strong match goes with the message, once per skill', async ($, on) => {
   const w = world(on, 0.9)
-  await submit($)
   await list($)
-  const first = await edit($)
-  expect(w.logs).toEqual([])
-  expect(first.context?.[0]).toContain('superpowers:debugging (fit 0.90)')
-  expect((await edit($)).context).toBe(undefined)
+  const first = await submit($)
+  expect((first as any).context?.[0]).toContain('superpowers:debugging (fit 0.90)')
   w.next()
-  await submit($)
-  expect((await edit($)).context).toBe(undefined)
-  expect(w.asked.length).toBe(2)
+  expect(((await submit($)) as any).context).toBe(undefined)
+  expect(w.logs.some((l) => l.includes('failed'))).toBe(false)
 })
 
-test('a weak match, a subagent and a reading command stay quiet', async ($, on) => {
-  const w = world(on, 0.4)
-  await submit($)
+test('a weak match, a brief with its own method and a notice stay quiet', async ($, on) => {
+  const w = world(on, 0.5)
+  expect(((await submit($)) as any).context).toBe(undefined)
   await list($)
-  await edit($, { agentId: 'a1' })
-  await $.tool.call({ tool: 'Bash', command: 'ls -la 2>&1 | head' } as never)
-  expect(w.asked.length).toBe(0)
-  const r = await $.tool.call({ tool: 'Bash', command: "cat > a.py <<'E'\nx\nE" } as never)
-  expect((r as any).context).toBe(undefined)
-  expect(w.asked.length).toBe(2)
+  const before = prompt(w)
+  await submit($, '# Review: does this commit range meet the task?')
+  await submit($, '[bb system] thread completed: everything is done')
+  await submit($, 'x '.repeat(2500))
+  expect(prompt(w)).toBe(before)
+  expect(w.state().roster.length).toBe(4)
 })
 
-test('a loaded skill keeps the nudge away, and is not pointed out again later', async ($, on) => {
-  const w = world(on, 0.9)
+test('a loaded skill is not suggested', async ($, on) => {
+  const w = world(on, 0.2)
   on('skill.prompt', ($, e) => ({ text: e.text }) as never)
-  await submit($)
   await list($)
-  await $.skill.prompt({ skill: 'superpowers:debugging', text: 'body', frontmatter: {}, source: 'plugin' } as never)
-  expect((await edit($)).context).toBe(undefined)
-  expect(w.asked.length).toBe(0)
-  for (let i = 0; i < 11; i++) w.next()
   await submit($)
-  expect((await edit($)).context).toBe(undefined)
-  expect(w.asked.length).toBe(2)
+  await $.skill.prompt({ skill: 'superpowers:debugging', text: 'body', frontmatter: {}, source: 'plugin' } as never)
+  expect(w.state().loaded).toEqual(['debugging'])
+  w.fit(0.9)
+  expect(((await submit($)) as any).context).toBe(undefined)
+})
+
+test('off: the roster is written and nothing is asked', { options: { autoSuggest: false } }, async ($, on) => {
+  const w = world(on, 0.9)
+  expect(((await submit($)) as any).context).toBe(undefined)
+  expect(prompt(w)).toBe(0)
+  expect(w.state().roster.length).toBe(2)
+})
+
+test('the index shows the skills this session has, by the name the Skill tool takes, to a subagent too', async ($, on) => {
+  const w = world(on, 0.1)
+  w.files.set('/h/.claude/jev-skill/index.md', '- debugging: find the cause of a bug\n- absent: not installed here\n- claude-api: Claude API')
+  await submit($)
+  const { text } = await list($)
+  expect(text).toContain('- superpowers:debugging: find the cause of a bug\n- claude-api: Claude API')
+  expect(text.includes('absent') || text.includes('Plan work')).toBe(false)
+  expect((await $.prompt.attachment({ type: 'skill_listing', text: LISTING, agentId: 'a1' } as never) as any).text).toBe(text)
+  // Replayed on resume, also the line of an earlier version: left as it is, and the roster stays whole.
+  const old = 'x:\n- claude-api: y\nrun `jev-skill "<the task in a few words>"` with Bash'
+  expect((await list($, old)).text).toBe(old)
+  expect((await list($, text)).text).toBe(text)
+  expect(w.state().roster.length).toBe(4)
+})
+
+test('the first message is matched when the listing names the skills', async ($, on) => {
+  const w = world(on, 0.9)
+  expect(((await submit($)) as any).context).toBe(undefined)
+  expect(prompt(w)).toBe(0)
+  const { text } = await list($)
+  expect(text).toContain('superpowers:debugging (fit 0.90)')
+  expect(prompt(w)).toBe(2)
+  // The next listing carries no block.
+  expect((await list($)).text.includes('fit 0.90')).toBe(false)
+})
+
+test('a session that opens with one word still gets its roster', async ($, on) => {
+  const w = world(on, 0.9)
+  await submit($, 'привет')
+  await list($)
+  expect(w.state().roster.length).toBe(4)
+})
+
+test('a message that never met its listing is not matched later', async ($, on) => {
+  const w = world(on, 0.9)
+  await submit($)
+  await submit($, '/compact')
+  expect((await list($)).text.includes('fit 0.90')).toBe(false)
+  expect(prompt(w)).toBe(0)
+})
+
+test('no key: the listing is still replaced and the message goes through', async ($, on) => {
+  const w = world(on, 0.9)
+  w.files.set('/h/.claude/jev-skill/keys.env', '')
+  await submit($)
+  expect((await list($)).text.includes('Plan work')).toBe(false)
+  expect((await submit($) as any).text).toBe('fix the crash in the importer')
 })

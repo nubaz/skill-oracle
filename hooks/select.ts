@@ -51,6 +51,8 @@ export interface Fs {
   read: (path: string) => Promise<string>
   write: (path: string, text: string) => Promise<void>
   dirs: (path: string) => Promise<string[]>
+  /** Adds to a file, where the caller can: two sessions that write the log at once then both keep their line. */
+  append?: (path: string, text: string) => Promise<void>
 }
 
 /** `KEY=value` lines, quotes and comments allowed. */
@@ -232,6 +234,8 @@ export async function choose(args: {
   excerptChars: number
   timeoutMs: number
   ignoreGate: boolean
+  /** When the caller stops waiting: nothing more is asked after it. */
+  deadline?: number
 }): Promise<Chosen> {
   const started = await args.now()
   const by: string[] = []
@@ -266,6 +270,7 @@ export async function choose(args: {
     candidates.push({ ...skill, detail: detailOf(skill, file?.markdown ?? null, args.excerptChars) })
   }
   if (candidates.length === 0) return done([], wide, null, 'nothing ranked')
+  if (args.deadline !== undefined && (await args.now()) >= args.deadline) return done([], wide, null, 'out of time')
 
   const second = await askChain(args.chain, args.post, args.fs, args.home, await args.now(), args.prompt, args.recent, rerankQuestions(candidates), args.timeoutMs)
   skipped.push(...second.skipped)
@@ -278,8 +283,10 @@ export async function choose(args: {
 /** One JSON line in today's log file. */
 export async function logLine(fs: Fs, home: string, now: number, entry: Record<string, unknown>): Promise<void> {
   const file = `${home}/${STATE}/log/${new Date(now).toISOString().slice(0, 10)}.jsonl`
+  const line = `${JSON.stringify({ ts: new Date(now).toISOString(), ...entry })}\n`
+  if (fs.append) return fs.append(file, line)
   const before = (await fs.exists(file)) ? await fs.read(file) : ''
-  await fs.write(file, `${before}${JSON.stringify({ ts: new Date(now).toISOString(), ...entry })}\n`)
+  await fs.write(file, `${before}${line}`)
 }
 
 /** Where a session's roster and call count live, for the command. */
@@ -292,8 +299,6 @@ export interface SessionState {
   cwd: string
   /** The roster came from the engine's own listing, so it is complete. */
   full?: boolean
-  /** The prompt at which a skill was last asked for, loaded or pointed out. */
-  touched?: number
   /** Every skill loaded in this session, by its name without the plugin prefix. */
   loaded?: string[]
   /** Every skill offered in this session, so a load can be told from the model's own pick. */
